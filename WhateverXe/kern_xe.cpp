@@ -13750,7 +13750,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
    // immediately; TC-cold admission additionally requires the accelerator
    // direct-store route as well as the display-side routes.
    {
-    const uintptr_t offsets[] {0x4667C,0x467B0,0x4691E};
+    static const uintptr_t offsets[] {0x4667C,0x467B0,0x4691E};
     static const uint8_t prologues[3][32] {
      {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x53,0x50,0x41,0x89,0xf6,0x49,0x89,0xff,0x48,0xff,0x05,0x6d,0x78,0x09,0x00,0x48,0x8b,0xbf,0x40,0x0c,0x00,0x00,0xbe,0x24},
      {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x41,0x89,0xd7,0x41,0x89,0xf6,0x49,0x89,0xfc,0x48,0xff,0x05,0x6d,0x77,0x09,0x00,0x48,0x8b,0xbf,0x40,0x0c},
@@ -13799,7 +13799,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 				// addresses. TGL moved DPLL0/1 CFGCR0/1 (Linux v6.12 i915_reg.h).
 				// Correct both reads and writes through the native tables; retain
 				// native divisors and power/lock sequencing. ADL-S also uses slot2.
-				const uint64_t before[] {0x164000,0x164080,0x164200,0x164004,0x164084,0x164204};
+				static const uint64_t before[] {0x164000,0x164080,0x164200,0x164004,0x164084,0x164204};
 				const uint64_t after[] {0x164284,0x16428C,adlsDisplaySelected?0x164294ULL:0x164200ULL,
                     0x164288,0x164290,adlsDisplaySelected?0x164298ULL:0x164204ULL};
 				auto fn = patcher.solveSymbol<mach_vm_address_t>(index,
@@ -13843,7 +13843,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			{
 				const auto fn = patcher.solveSymbol<mach_vm_address_t>(index,
 					"__ZN19AppleIntelPowerWell22hwSetPowerWellStateAuxEbj", address, size);
-				const uint32_t ends[] {0x5CAB6,0x5CAF5,0x5D0C9,0x5D108};
+				static const uint32_t ends[] {0x5CAB6,0x5CAF5,0x5D0C9,0x5D108};
 				uint8_t write[] {0xbe,0x30,0x20,0x16,0x00,0x89,0xc2,0xff,0x91,0x30,0x01,0x00,0x00};
 				bool known = size >= 0x5D108 && fn == address + 0x5CA12;
 				for (unsigned i=0; known && i<arrsize(ends); ++i) {
@@ -13914,7 +13914,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 					const auto fn = patcher.solveSymbol(index, "__ZN31AppleIntelFramebufferController16getOSInformationEv", address, size);
 					// Selected platform +0x14 is copied to controller +0xDE8
 					// before FBMemMgr_Init constructs the GGTT display pool.
-					const uint8_t expected[] {0x8B,0x70,0x14,0x89,0xB3,0xE8,0x0D,0x00,0x00};
+					static const uint8_t expected[] {0x8B,0x70,0x14,0x89,0xB3,0xE8,0x0D,0x00,0x00};
 					tglStolenMemoryReady = fn == address + 0x40B22 && size > 0x40CF2 &&
 						!memcmp(reinterpret_cast<void *>(fn + 0x1C7), expected, sizeof(expected));
 					IORegistryEntry::getRegistryRoot()->setProperty("TGLStolenMemoryGuard", tglStolenMemoryReady);
@@ -14082,7 +14082,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			if (tglPG1Poll) {
 				mach_vm_address_t fn {};
 				KernelPatcher::SolveRequest symbol("__ZN19AppleIntelPowerWell21hwSetPowerWellStatePGEbj", fn);
-				const uint8_t expected[] {0xBE,0x00,0x20,0x04,0x00,0xE8,0x3D,0x2A,0x00,0x00,0x0F,0xBA,0xE0,0x1A};
+				static const uint8_t expected[] {0xBE,0x00,0x20,0x04,0x00,0xE8,0x3D,0x2A,0x00,0x00,0x0F,0xBA,0xE0,0x1A};
 				bool ready = patcher.solveMultiple(index, &symbol, 1, address, size) &&
 					fn == address + 0x5B640 && size > 0x5B90B &&
 					!memcmp(reinterpret_cast<void *>(fn + 0x2BD), expected, sizeof(expected));
@@ -14102,7 +14102,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			}
             if(adlsDisplaySelected) {
                 const auto symbol="__ZN17AppleIntelPortHAL4initEP10PortConfig";
-                const uint8_t entry[]={0x55,0x48,0x89,0xE5,0x41,0x56,0x53,0x49,0x89,0xFE};
+                static const uint8_t entry[]={0x55,0x48,0x89,0xE5,0x41,0x56,0x53,0x49,0x89,0xFE};
                 const auto fn=patcher.solveSymbol<mach_vm_address_t>(index,symbol,address,size);
                 const bool known=fn==address+0x5F058 && size>0x5F9F4 &&
                     !memcmp(reinterpret_cast<void *>(fn),entry,sizeof(entry));
@@ -14141,7 +14141,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			if (tglPanelDepthReady && !display13FramebufferRequested && orgTGLRegisterRead && orgTGLRegisterWrite &&
 				(adlsDisplaySelected || XELP::displayAdapter(xeProfile.family) == XELP::DisplayAdapter::TGL)) {
 				const char *symbol = "__ZN31AppleIntelFramebufferController16hwRegsNeedUpdateEP21AppleIntelFramebufferP21AppleIntelDisplayPathP10CRTCParamsPK29IODetailedTimingInformationV2PN16AppleIntelScaler12SCALERPARAMSE";
-				const uint8_t call[] = {0xe8,0x9e,0xf3,0xff,0xff,0x84,0xc0,0x74,0x3d};
+				static const uint8_t call[] = {0xe8,0x9e,0xf3,0xff,0xff,0x84,0xc0,0x74,0x3d};
 				const auto target = patcher.solveSymbol(index, symbol, address, size);
 				const bool known = size >= 0x4fca1 + sizeof(call) && target == address + 0x4f044 &&
 					!memcmp(reinterpret_cast<void *>(address + 0x4fca1), call, sizeof(call));
@@ -14264,9 +14264,9 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			}
 			{
     const bool auxTrial=checkKernelArgument("-wex-tc-aux") && checkKernelArgument("-wex-tc-bootstrap");
-    const uint32_t offsets[] {0x1CC72,0x1CEB0,0x1D2B6};
+    static const uint32_t offsets[] {0x1CC72,0x1CEB0,0x1D2B6};
     const char *names[] {"__ZN14AppleIntelPort7readAUXEjPvj","__ZN14AppleIntelPort8writeAUXEjPvj","__ZN14AppleIntelPort13runI2COverAUXENS_11AUX_CommandEPjjh"};
-    const uint8_t entries[3][16] {{0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec},{0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec},{0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec}};
+    static const uint8_t entries[3][16] {{0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec},{0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec},{0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xec}};
     bool auxKnown=auxTrial && size>=0x1D2C6;
     if(auxKnown)for(unsigned i=0;i<3;++i){
      const auto fn=patcher.solveSymbol<mach_vm_address_t>(index,names[i],address,size);
@@ -14427,8 +14427,8 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			if (tglClockOrderRequested) {
 				// Exact donor: clock write, then port disable, 8us, path-form
 				// disableClocks, and finally the port-form entry routed below.
-				const uint8_t site[] {0x8D,0x34,0x85,0x40,0x61,0x04,0x00,0x48,0x8B,0x07,0xFF,0x90,0x30,0x01,0x00,0x00};
-				const uint8_t entry[] {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x49,0x89,0xD7};
+				static const uint8_t site[] {0x8D,0x34,0x85,0x40,0x61,0x04,0x00,0x48,0x8B,0x07,0xFF,0x90,0x30,0x01,0x00,0x00};
+				static const uint8_t entry[] {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x49,0x89,0xD7};
 				bool ready = tglTrainingLeaseReady && orgTGLRegisterWrite && orgTGLDisableDisplay && orgTGLPathLookup &&
 					tglDisableClocks == address + 0x6DAE6 && size > 0x6DB04 &&
 					!memcmp(reinterpret_cast<void *>(address + 0x4D980), site, sizeof(site)) &&
@@ -14442,7 +14442,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
                 if(ready && !adlsDisplaySelected) {
                     const char *name="__ZN31AppleIntelFramebufferController12enableClocksEP14AppleIntelPortS1_P11ClockParams";
                     const auto fn=patcher.solveSymbol<mach_vm_address_t>(index,name,address,size);patcher.clearError();
-                    const uint8_t prefix[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53};
+                    static const uint8_t prefix[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53};
                     ready=orgTGLRegisterRead && comboClockTransaction.lock && fn==address+0x6CE10 && !memcmp(reinterpret_cast<void *>(fn),prefix,sizeof(prefix));
                     KernelPatcher::RouteRequest enable(name,wrapTGLComboEnableClocks,orgComboEnableClocks);
                     ready=ready && patcher.routeMultiple(index,&enable,1,address,size);patcher.clearError();
@@ -14531,7 +14531,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
    // exact failure and return path before repairing its API contract.
    const auto hotplug=patcher.solveSymbol<mach_vm_address_t>(index,
     "__ZN31AppleIntelFramebufferController20invokeHotplugHandlerEjN14AppleIntelPort8PortModeE",address,size);
-   const uint8_t hotplugModeCall[] {0x49,0x8b,0x07,0x4c,0x89,0xff,0x89,0xde,0xff,0x90,0x38,0x01,0x00,0x00};
+   static const uint8_t hotplugModeCall[] {0x49,0x8b,0x07,0x4c,0x89,0xff,0x89,0xde,0xff,0x90,0x38,0x01,0x00,0x00};
    if(hotplug==address+0x748D4 && size>0x74A59 &&
       !memcmp(reinterpret_cast<const void *>(hotplug+0x177),hotplugModeCall,sizeof(hotplugModeCall)))
     tglNativeLegacyHPDCaller=hotplug+0x185;
@@ -14556,7 +14556,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
     modeKnown && modeOK && tglModeTransitionLock!=nullptr);
    // Match each original direct call before enabling the coordinate adapter.
    // Route availability is insufficient evidence for this donor-specific ABI.
-   const uint32_t fiaSites[]={0x5FD28,0x5FDF4,0x5FEE5,0x6000B,0x600CF};
+   static const uint32_t fiaSites[]={0x5FD28,0x5FDF4,0x5FEE5,0x6000B,0x600CF};
    const uint8_t fiaCalls[][5]={{0xE8,0x61,0x01,0xFC,0xFF},{0xE8,0xAF,0,0xFC,0xFF},
     {0xE8,0xA4,0xFF,0xFB,0xFF},{0xE8,0x7E,0xFE,0xFB,0xFF},{0xE8,0xD4,0xFD,0xFB,0xFF}};
    bool fiaKnown=modeKnown && modeOK && tglModeTransitionLock && orgTGLPortWriteReg;
@@ -14584,8 +14584,8 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
 			patcher.clearError();
    // Qualify both lane functions before routing the modular DP-alt backend.
    // TC5/6 remain excluded by the native mode-ready switch.
-   const uint8_t laneGetEntry[] {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0xff,0x5,0x56,0x28,0x8,0x0,0x48,0xff,0x5,0x47,0x28,0x8,0x0,0x48,0x8b,0x87};
-   const uint8_t laneSetEntry[] {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x48,0xff,0x5,0x8e,0x27,0x8,0x0,0x48,0xff,0x5,0x27,0x27,0x8};
+   static const uint8_t laneGetEntry[] {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0xff,0x5,0x56,0x28,0x8,0x0,0x48,0xff,0x5,0x47,0x28,0x8,0x0,0x48,0x8b,0x87};
+   static const uint8_t laneSetEntry[] {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x48,0xff,0x5,0x8e,0x27,0x8,0x0,0x48,0xff,0x5,0x27,0x27,0x8};
    if(laneOK && tglNativeFiaReady && size>0x606A0 &&
       !memcmp(reinterpret_cast<const void *>(address+0x602CC),laneGetEntry,sizeof(laneGetEntry)) &&
       !memcmp(reinterpret_cast<const void *>(address+0x603E8),laneSetEntry,sizeof(laneSetEntry))) {
@@ -14601,28 +14601,28 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
     // Keep the physical DDI in every port/power/display object. Only the
     // native Combo PLL indices are translated, under the firmware-route entry
     // guards below (physical 0/3/4 >> 1 gives PHY 0/1/2). The removed instructions are profiling counters.
-    const uint8_t adlsClockOnFind[]={0x48,0xff,0x05,0xbe,0x86,0x07,0x00,0x48,0x63,0x00,0x48,0x83,0xf8,0x03};
-    const uint8_t adlsClockOnReplace[]={0x48,0x63,0x00,0x48,0xd1,0xe8,0x90,0x48,0x83,0xf8,0x03,0x0f,0x1f,0x00};
-    const uint8_t adlsClockSelectCPLLFind[]={0x83,0xc8,0x10};
-    const uint8_t adlsClockSelectCPLLReplace[]={0x83,0xc8,0x20};
-    const uint8_t adlsClockSelectCFind[]={0x83,0xf9,0x02};
-    const uint8_t adlsClockSelectCReplace[]={0x83,0xf9,0x04};
-    const uint8_t adlsClockSelectFind[]={0x83,0xf9,0x01};
-    const uint8_t adlsClockSelectReplace[]={0x83,0xf9,0x03};
-    const uint8_t adlsClockOffFind[]={0x48,0xff,0x05,0xe9,0x79,0x07,0x00,0x48,0x8b,0x8b,0x48,0x05,0x00,0x00,0x4c,0x63,0x21,0x49,0x83,0xfc,0x03};
-    const uint8_t adlsClockOffReplace[]={0x48,0x8b,0x8b,0x48,0x05,0x00,0x00,0x4c,0x63,0x21,0x49,0xd1,0xec,0x90,0x49,0x83,0xfc,0x03,0x0f,0x1f,0x00};
+    static const uint8_t adlsClockOnFind[]={0x48,0xff,0x05,0xbe,0x86,0x07,0x00,0x48,0x63,0x00,0x48,0x83,0xf8,0x03};
+    static const uint8_t adlsClockOnReplace[]={0x48,0x63,0x00,0x48,0xd1,0xe8,0x90,0x48,0x83,0xf8,0x03,0x0f,0x1f,0x00};
+    static const uint8_t adlsClockSelectCPLLFind[]={0x83,0xc8,0x10};
+    static const uint8_t adlsClockSelectCPLLReplace[]={0x83,0xc8,0x20};
+    static const uint8_t adlsClockSelectCFind[]={0x83,0xf9,0x02};
+    static const uint8_t adlsClockSelectCReplace[]={0x83,0xf9,0x04};
+    static const uint8_t adlsClockSelectFind[]={0x83,0xf9,0x01};
+    static const uint8_t adlsClockSelectReplace[]={0x83,0xf9,0x03};
+    static const uint8_t adlsClockOffFind[]={0x48,0xff,0x05,0xe9,0x79,0x07,0x00,0x48,0x8b,0x8b,0x48,0x05,0x00,0x00,0x4c,0x63,0x21,0x49,0x83,0xfc,0x03};
+    static const uint8_t adlsClockOffReplace[]={0x48,0x8b,0x8b,0x48,0x05,0x00,0x00,0x4c,0x63,0x21,0x49,0xd1,0xec,0x90,0x49,0x83,0xfc,0x03,0x0f,0x1f,0x00};
     // ADL-S GMBUS uses pins 1,9..12. The wrapper admits VBT-wired
     // pins only; extend the donor's legacy range check before MMIO.
-    const uint8_t adlsClockBusFind[]={0x83,0x7d,0xcc,0x08,0x72,0x2a};
-    const uint8_t adlsClockBusReplace[]={0x83,0x7d,0xcc,0x0d,0x72,0x2a};
-    const uint8_t entry[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53};
+    static const uint8_t adlsClockBusFind[]={0x83,0x7d,0xcc,0x08,0x72,0x2a};
+    static const uint8_t adlsClockBusReplace[]={0x83,0x7d,0xcc,0x0d,0x72,0x2a};
+    static const uint8_t entry[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53};
     const auto symbol="__ZN31AppleIntelFramebufferController12enableClocksEP14AppleIntelPortS1_P11ClockParams";
     const auto fn=patcher.solveSymbol<mach_vm_address_t>(index,symbol,address,size);
     bool ready=adlsPLLTableReady && comboClockTransaction.lock && tglTCNativeFunctions.complete() &&
      orgTGLRegisterRead && orgTGLRegisterWrite && orgTGLDisableClocks && tglClockOffCaller && tglComboPLLFractionCaller &&
      fn==address+0x6CE10 && size>0x6DCBD && !memcmp(reinterpret_cast<void *>(fn),entry,sizeof(entry));
     struct Site {uint32_t offset;const uint8_t *find,*replace;size_t bytes;};
-    const Site sites[]={{0x6CFD3,adlsClockOnFind,adlsClockOnReplace,sizeof(adlsClockOnFind)},
+    static const Site sites[]={{0x6CFD3,adlsClockOnFind,adlsClockOnReplace,sizeof(adlsClockOnFind)},
      {0x6D4A2,adlsClockSelectCPLLFind,adlsClockSelectCPLLReplace,sizeof(adlsClockSelectCPLLFind)},
      {0x6D219,adlsClockSelectCFind,adlsClockSelectCReplace,sizeof(adlsClockSelectCFind)},
      {0x6D222,adlsClockSelectFind,adlsClockSelectReplace,sizeof(adlsClockSelectFind)},
@@ -14644,7 +14644,7 @@ bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t
     IORegistryEntry::getRegistryRoot()->setProperty("ADLSClockReady",ready);
     const char *pg="__ZN19AppleIntelPowerWell21hwSetPowerWellStatePGEbj";
     const auto pgfn=patcher.solveSymbol<mach_vm_address_t>(index,pg,address,size);
-    const uint8_t pgentry[]={0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53};
+    static const uint8_t pgentry[]={0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53};
     adlsPowerReady=orgTGLPowerDDIState && pgfn==address+0x5B640 && size>0x5BD40 &&
      !memcmp(reinterpret_cast<void *>(pgfn),pgentry,sizeof(pgentry));
     patcher.clearError();
@@ -17613,7 +17613,7 @@ static __attribute__((noinline)) void tglHostCSBFatalWitness(const uint32_t *ent
   using namespace TGLS0Evidence;
   Receipt receipt;bool found=false;
   for(auto &slot:tglS0Dispatch)if(slot.find(reinterpret_cast<uintptr_t>(entry),reinterpret_cast<uintptr_t>(current_thread()),receipt)){found=true;break;}
-  if(!found)receipt={};
+  if(!found)memset(receipt.q,0,sizeof(receipt.q));
   auto v=receipt.q;
   const auto e=found?static_cast<unsigned>(v[Engine]):6U;
   if(found)streamer=v[Streamer];
@@ -17628,10 +17628,18 @@ static __attribute__((noinline)) void tglHostCSBFatalWitness(const uint32_t *ent
    for(unsigned i=0;i<13;++i)wakeReceipt[i]=__atomic_load_n(&tglS0WakeTrace[e][i],__ATOMIC_RELAXED);
    for(unsigned i=0;i<3;++i)resetReceipt[i]=__atomic_load_n(&tglS0ResetEvidence[e][i],__ATOMIC_ACQUIRE);
   }
-  snprintf(witnessText,sizeof(witnessText),"exact=%u seq=%llu e=%u raw=%llx index/head/tail=%llu/%llu/%llu source/retry=%llu/%llu active=%llu slots=%llx,%llx,%llx,%llx prev=%llu:%llx:%llu:%llu:%llx,%llx,%llx,%llx mode=%llx snap=%llu/%u wakeAction=%u cap=%u:%x/%u/%u/%u/%u wake=%u:%x/%u/%x/%x/%u resetRead=%x/%u/%u load=%llu:%llu:%llx,%llx routes=%x epoch=%u wakeCount=%u life=%llu/%llu,%llu/%llu,p0=%llu/%llu,p2=%llu/%llu,bridge=%llu/%llu,capture=%llu/%llu,off=%llu/%llu,on=%llu/%llu,reset=%llu/%llu",
-   found?1U:0U,v[Ordinal],e,v[Raw],v[Index],v[Head],v[Tail],v[Source],v[Retries],v[Active],v[Slot0],v[Slot1],v[Slot2],v[Slot3],v[PreviousOrdinal],v[PreviousRaw],v[PreviousIndex],v[PreviousActive],v[PreviousSlot0],v[PreviousSlot1],v[PreviousSlot2],v[PreviousSlot3],v[InitMode],v[SnapshotEpoch],snapEpoch,wakeAction,cap[0],cap[1],cap[2],cap[3],cap[4],cap[5],wakeReceipt[0],wakeReceipt[6],wakeReceipt[7],wakeReceipt[8],wakeReceipt[10],wakeReceipt[11],resetReceipt[0],resetReceipt[1],resetReceipt[2],load[0],load[1],load[2],load[3],tglS0EvidenceRoutes,
-   __atomic_load_n(&tglS0Epoch,__ATOMIC_ACQUIRE),__atomic_load_n(&tglS0WakeCount,__ATOMIC_ACQUIRE),
-   tglS0Timeline.at(SleepEnter),tglS0Timeline.at(SleepExit),tglS0Timeline.at(WakeEnter),tglS0Timeline.at(WakeExit),tglS0Timeline.at(Power0Enter),tglS0Timeline.at(Power0Exit),tglS0Timeline.at(Power2Enter),tglS0Timeline.at(Power2Exit),tglS0Timeline.at(BridgeSleepEnter),tglS0Timeline.at(BridgeSleepExit),tglS0Timeline.at(CaptureEnter),tglS0Timeline.at(CaptureExit),tglS0Timeline.at(IRQDisableEnter),tglS0Timeline.at(IRQDisableExit),tglS0Timeline.at(IRQEnableEnter),tglS0Timeline.at(IRQEnableExit),e<6?tglS0Timeline.at(ResetEnter0+e):0,e<6?tglS0Timeline.at(ResetExit0+e):0);
+  // Append contiguous format sections; a truncated prefix is still the same
+  // prefix as the original single snprintf. No additional text buffers.
+  int count=snprintf(witnessText,sizeof(witnessText),"exact=%u seq=%llu e=%u raw=%llx index/head/tail=%llu/%llu/%llu source/retry=%llu/%llu active=%llu slots=%llx,%llx,%llx,%llx prev=%llu:%llx:%llu:%llu:%llx,%llx,%llx,%llx",
+   found?1U:0U,v[Ordinal],e,v[Raw],v[Index],v[Head],v[Tail],v[Source],v[Retries],v[Active],v[Slot0],v[Slot1],v[Slot2],v[Slot3],v[PreviousOrdinal],v[PreviousRaw],v[PreviousIndex],v[PreviousActive],v[PreviousSlot0],v[PreviousSlot1],v[PreviousSlot2],v[PreviousSlot3]);
+  if(count<0 || static_cast<size_t>(count)>=sizeof(witnessText))return;
+  size_t used=static_cast<size_t>(count);
+  count=snprintf(witnessText+used,sizeof(witnessText)-used," mode=%llx snap=%llu/%u wakeAction=%u cap=%u:%x/%u/%u/%u/%u wake=%u:%x/%u/%x/%x/%u resetRead=%x/%u/%u load=%llu:%llu:%llx,%llx",
+   v[InitMode],v[SnapshotEpoch],snapEpoch,wakeAction,cap[0],cap[1],cap[2],cap[3],cap[4],cap[5],wakeReceipt[0],wakeReceipt[6],wakeReceipt[7],wakeReceipt[8],wakeReceipt[10],wakeReceipt[11],resetReceipt[0],resetReceipt[1],resetReceipt[2],load[0],load[1],load[2],load[3]);
+  if(count<0 || static_cast<size_t>(count)>=sizeof(witnessText)-used)return;
+  used+=static_cast<size_t>(count);
+  snprintf(witnessText+used,sizeof(witnessText)-used," routes=%x epoch=%u wakeCount=%u life=%llu/%llu,%llu/%llu,p0=%llu/%llu,p2=%llu/%llu,bridge=%llu/%llu,capture=%llu/%llu,off=%llu/%llu,on=%llu/%llu,reset=%llu/%llu",
+   tglS0EvidenceRoutes,__atomic_load_n(&tglS0Epoch,__ATOMIC_ACQUIRE),__atomic_load_n(&tglS0WakeCount,__ATOMIC_ACQUIRE),tglS0Timeline.at(SleepEnter),tglS0Timeline.at(SleepExit),tglS0Timeline.at(WakeEnter),tglS0Timeline.at(WakeExit),tglS0Timeline.at(Power0Enter),tglS0Timeline.at(Power0Exit),tglS0Timeline.at(Power2Enter),tglS0Timeline.at(Power2Exit),tglS0Timeline.at(BridgeSleepEnter),tglS0Timeline.at(BridgeSleepExit),tglS0Timeline.at(CaptureEnter),tglS0Timeline.at(CaptureExit),tglS0Timeline.at(IRQDisableEnter),tglS0Timeline.at(IRQDisableExit),tglS0Timeline.at(IRQEnableEnter),tglS0Timeline.at(IRQEnableExit),e<6?tglS0Timeline.at(ResetEnter0+e):0,e<6?tglS0Timeline.at(ResetExit0+e):0);
 }
 
 static void tglHostCSBFatal(const char *reason,const uint32_t *entry,void *failedStreamer) {
