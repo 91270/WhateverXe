@@ -21,11 +21,34 @@ functions='\n'.join(extract(x) for x in (
 process=extract('void XE::wrapTGLCSBProcess(void *streamer,uint32_t flags)')
 assert process.index('tglS0Dispatch[io.engine].begin(key,witness)') < process.index('tglCSBMethods[handler](streamer,&entry)') < process.index('tglS0Dispatch[io.engine].complete(key,witness')
 assert 'reinterpret_cast<uintptr_t>(&entry)' in process
-# The witness text lives in a noinline helper (kernel stack budget): check both.
-fatal=extract('static __attribute__((noinline)) void tglHostCSBFatalWitness(const uint32_t *entry,uint64_t &streamer)')+\
-      extract('static void tglHostCSBFatal(const char *reason,const uint32_t *entry,void *failedStreamer)')
-assert 'slot.find(reinterpret_cast<uintptr_t>(entry),reinterpret_cast<uintptr_t>(current_thread()),receipt)' in fatal
+# The witness text must be in a separate noinline frame AND called on the
+# original fatal path after the one-shot claim; concatenating the bodies alone
+# would not prove the helper is actually used.
+witness=extract('static __attribute__((noinline)) void tglHostCSBFatalWitness(const uint32_t *entry,uint64_t &streamer)')
+fatal=extract('static void tglHostCSBFatal(const char *reason,const uint32_t *entry,void *failedStreamer)')
+assert 'noinline' in witness
+assert 'slot.find(reinterpret_cast<uintptr_t>(entry),reinterpret_cast<uintptr_t>(current_thread()),receipt)' in witness
+assert 'tglHostCSBFatalWitness(entry,streamer);' in fatal
+assert fatal.index('tglFatalLogStorage.claim()') < fatal.index('tglHostCSBFatalWitness(entry,streamer);')
+assert fatal.index('tglHostCSBFatalWitness(entry,streamer);') < fatal.index('auto &witnessText=tglFatalLogStorage.bytes.csb.witness;')
 assert fatal.index('live={%s}') < fatal.index('trail(early)=%s')
+
+# The eDP diagnostic route must remain under its original opt-in gate and the
+# extracted helper must preserve symbol qualification, routing, and properties.
+route=extract('void XE::installTGLEDPRefDiagRoute(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size)')
+process_kext=extract('bool XE::processKextFull(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size)')
+route_call='installTGLEDPRefDiagRoute(patcher,index,address,size);'
+assert process_kext.count(route_call)==1
+route_pos=process_kext.index(route_call)
+gate_pos=process_kext.rfind('if (tglActive && xeProfile.family==XELP::Family::TigerLake',0,route_pos)
+assert gate_pos>=0
+gate=process_kext[gate_pos:route_pos]
+assert '!display13FramebufferRequested' in gate
+assert 'checkKernelArgument("-wex-tgl-edp-refdiag")' in gate
+for token in ('solveSymbol<mach_vm_address_t>', 'memcmp(reinterpret_cast<void *>(fn),entry,sizeof(entry))',
+              'patcher.routeMultiple(index,&route,1,address,size)',
+              'TGLDisplayWakePWMRouteReady', 'TGLEDPDiagWakeRouteReady'):
+    assert token in route
 code=r'''
 #include <cassert>
 #include <cstdint>
