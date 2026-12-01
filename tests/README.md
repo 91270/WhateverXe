@@ -168,6 +168,12 @@ the VECS bit above bit 7 and detects timeout, truncation and cleanup mutants.
 MMIO acknowledgement, time/forcewake and the scheduler replay leaf are models;
 this does not establish electrical reset or GPU progress.
 
+The CPU test tgl_reset_poll.cpp executes the production poll helper for the five
+currently qualified TGL engine-domain masks. It covers acknowledged and timed-out
+resets, all-ones GDRST/Scratch readbacks, transient recovery, invalid masks and
+the bounded cleanup path. This is a register-I/O model with ASan/UBSan, not a
+physical MMIO fault injection or proof of GPU reset completion.
+
 `tgl_recovery_native` takes `--accelerator` and `--ioaccel`.
 The accepted Big Sur through Tahoe originals execute eventTimeout, FIFO restart,
 diagnosis selection, native stamp resubmission, stamp comparison/deduplication,
