@@ -10,7 +10,7 @@ alignas(16) uint8_t owner[0x1300],otherOwner[0x1300],scheduler[0x200],otherSched
 alignas(16) uint8_t events[0x10],otherEvents[0x10],ringVT[0x200],schedulerVT[0x200],eventsVT[0x200];
 uint32_t tglRecoveryCalls {},tglRecoveryReturns {};
 uint64_t tglRecoveryRecords[16][16] {},ticks {};
-unsigned resets,resumes,stage;bool nativeOK,replaceScheduler,replaceOwner,timeout,expectStamp;
+unsigned resets,resumes,stage;bool nativeOK,replaceScheduler,replaceOwner,timeout,expectStamp,publish,wrap;
 uint32_t initialFailures;
 using TGLRecovery::field;
 
@@ -18,7 +18,7 @@ bool reset(void *r,void *c) {
     assert(r==ring && c==context && stage++==0);++resets;
     assert(tglRecoveryCalls==1 && !tglRecoveryReturns && !tglRecoveryRecords[0][15]);
     // Reset owns this effect; the caller may only use the later native stamp.
-    field<uint32_t>(affected,0x178)=0xABCDEF;
+    field<uint32_t>(affected,0x178)=wrap ? UINT32_MAX : 0x12344;
     if (replaceScheduler) field<void *>(owner,0x1250)=otherScheduler;
     return nativeOK;
 }
@@ -33,12 +33,12 @@ void increment(void *e,int index) {
 }
 void submit(void *a) {
     assert(expectStamp && a==affected && stage++==3);
-    assert(field<uint32_t>(affected,0x178)==0xABCDEF);
-    field<uint32_t>(affected,0x178)=0x12345;
+    assert(field<uint32_t>(affected,0x178)==(wrap ? UINT32_MAX : 0x12344U));
+    if (publish) field<uint32_t>(affected,0x178)=wrap ? 0 : 0x12345;
 }
 bool wait(void *r,uint32_t *value,uint32_t target,uint32_t us) {
-    assert(expectStamp && r==ring && stage++==4 && target==0x12345 && us==1000000);
-    *value=timeout ? target-1 : target;return timeout;
+    assert(expectStamp && r==ring && stage++==4 && target==(publish ? (wrap ? 0U : 0x12345U) : (wrap ? UINT32_MAX : 0x12344U)) && us==1000000);
+    *value=(publish && timeout) ? target-1 : target;return publish && timeout;
 }
 const TGLRecovery::StampOps tglRecoveryStamp {submit,wait};
 void clock_get_uptime(uint64_t *value) {*value=++ticks;}
@@ -50,6 +50,7 @@ struct XE { static void wrapTGLRecovery(void *); };
 int main() {
     for (uint8_t engine:{0,1,2,3,4,5,255}) for (bool ok:{false,true})
     for (bool replace:{false,true}) for (bool expired:{false,true}) for (bool present:{false,true})
+    for (bool publication:{false,true}) for (bool rollover:{false,true})
     for (unsigned initial:{0U,5U,0xFFFFFFFFU}) {
         memset(channel,0,sizeof(channel));memset(affected,0,sizeof(affected));
         field<void *>(channel,0x130)=ring;field<void *>(channel,0x18)=owner;
@@ -62,22 +63,26 @@ int main() {
         field<decltype(&increment)>(eventsVT,0x1D8)=increment;
         field<uint32_t>(affected,0x20)=17;field<uint32_t>(affected,0x17C)=initial;
         initialFailures=initial;nativeOK=ok;replaceScheduler=replaceOwner=replace;timeout=expired;
-        expectStamp=engine==2 && ok && present;
+        expectStamp=engine==2 && ok && present;publish=publication;wrap=rollover;
         resets=resumes=stage=tglRecoveryCalls=tglRecoveryReturns=0;ticks=0;
         std::memset(tglRecoveryRecords,0,sizeof(tglRecoveryRecords));
         XE::wrapTGLRecovery(channel);
-        assert(resets==1 && resumes==1 && stage==(expectStamp ? 5 : 2));
+        if (expectStamp && !publish && stage==5 && tglRecoveryRecords[0][12]==1)
+            std::fprintf(stderr,"BUG: no new target; old stamp 0x%x reported Complete\n", unsigned(tglRecoveryRecords[0][13]));
+        assert(resets==1 && resumes==1 && stage==(expectStamp ? (publish ? 5 : 4) : 2));
         assert(tglRecoveryCalls==1 && tglRecoveryReturns==1);
         const auto q=tglRecoveryRecords[0];
-        const uint32_t failed=initial+unsigned(present && (!ok || (expectStamp && expired)));
+        const uint32_t failed=initial+unsigned(present && (!ok || (expectStamp && (!publish || expired))));
         assert(q[15]==1 && q[1]==1 && q[2]==1 && q[3]==2);
         assert(q[4]==reinterpret_cast<uintptr_t>(channel) && q[5]==reinterpret_cast<uintptr_t>(ring));
         assert(q[6]==reinterpret_cast<uintptr_t>(context) && q[7]==reinterpret_cast<uintptr_t>(present ? affected : nullptr));
         assert(q[8]==(present ? 17U : 0U) && q[9]==(present ? initial : 0U) && q[10]==(present ? failed : 0U) && q[11]==ok);
-        assert(q[12]==(expectStamp ? (expired ? 2U : 1U) : 0U));
-        assert(q[13]==(expectStamp ? 0x12345U : 0U) && q[14]==(expectStamp ? 0x12345U-unsigned(expired) : 0U));
+        assert(q[12]==(expectStamp ? (!publish ? 3U : (expired ? 2U : 1U)) : 0U));
+        const uint32_t before=wrap ? UINT32_MAX : 0x12344U, next=wrap ? 0U : 0x12345U;
+        assert(q[13]==(expectStamp ? (publish ? next : before) : 0U));
+        assert(q[14]==(expectStamp && publish ? next-unsigned(expired) : 0U));
         assert(field<uint32_t>(affected,0x17C)==failed && field<uint32_t>(channel,0x17C)==0);
-        assert(field<uint32_t>(affected,0x178)==(expectStamp ? 0x12345U : 0xABCDEFU));
+        assert(field<uint32_t>(affected,0x178)==(expectStamp && publish ? next : before));
     }
-    puts("BCS single-pass recovery: native ordering, bounded wait, failure accounting and real wrapper records");
+    puts("BCS single-pass recovery: fresh target, wraparound, no publication, bounded wait and failure accounting");
 }

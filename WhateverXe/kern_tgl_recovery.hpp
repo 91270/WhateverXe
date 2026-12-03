@@ -12,7 +12,7 @@ template<typename T> inline T &field(void *p, unsigned offset) {
 using SubmitStamp=void (*)(void *);
 using WaitStamp=bool (*)(void *,uint32_t *,uint32_t,uint32_t);
 struct StampOps { SubmitStamp submit; WaitStamp wait; };
-enum class StampStatus : uint8_t { NotRun, Complete, TimedOut };
+enum class StampStatus : uint8_t { NotRun, Complete, TimedOut, NotPublished };
 
 struct Result {
 	uintptr_t ring, context, affected;
@@ -52,12 +52,21 @@ inline Result resetAndResume(void *channel,const StampOps &stamp) {
 		void *events=field<void *>(owner,0x380);
 		using IncrementStamp=void (*)(void *,int);
 		field<IncrementStamp>(field<void *>(events,0),0x1D8)(events,field<int>(affected,0x20));
+		const auto previousTarget=field<uint32_t>(affected,0x178);
 		stamp.submit(affected);
 		result.targetStamp=field<uint32_t>(affected,0x178);
-		// Donor sleepForStamp returns true for timeout, false if stamp reached.
-		const bool timedOut=stamp.wait(ring,&result.observedStamp,result.targetStamp,1000000);
-		result.stamp=timedOut ? StampStatus::TimedOut : StampStatus::Complete;
-		if (timedOut) ++field<uint32_t>(affected,0x17C);
+		// The donor submit entry can return without publishing a target.
+		// Waiting on the previous stamp can succeed without any new GPU work.
+		// Equality (not unsigned ordering) also permits UINT32_MAX -> 0.
+		if (result.targetStamp==previousTarget) {
+			result.stamp=StampStatus::NotPublished;
+			++field<uint32_t>(affected,0x17C);
+		} else {
+			// Donor sleepForStamp returns true for timeout, false if stamp reached.
+			const bool timedOut=stamp.wait(ring,&result.observedStamp,result.targetStamp,1000000);
+			result.stamp=timedOut ? StampStatus::TimedOut : StampStatus::Complete;
+			if (timedOut) ++field<uint32_t>(affected,0x17C);
+		}
 		result.failuresAfter=field<uint32_t>(affected,0x17C);
 	}
 	return result;

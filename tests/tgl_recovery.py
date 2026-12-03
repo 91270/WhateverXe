@@ -28,6 +28,8 @@ mutations = {
     'reverse_result': (wait, '!'+wait),
     'omit_timeout_account': (account, ''),
     'stale_event_owner': (owner, 'void *events'),
+    'accept_unchanged_target': ('result.targetStamp==previousTarget', 'false'),
+    'reject_wraparound': ('result.targetStamp==previousTarget', 'result.targetStamp<=previousTarget'),
 }
 with tempfile.TemporaryDirectory(prefix='xe-tgl-recovery-') as directory:
     out = Path(directory)

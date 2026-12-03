@@ -155,7 +155,10 @@ successful non-render branch provides the increment/submit/one-second wait
 sequence; only Blit uses it here. For other engines and failed resets the ICL
 single-pass ordering and accounting remain mandatory. The fixture checks the
 real affected channel, two reload points, raw timeout polarity, no stamp on an
-absent affected channel, bounded call counts and published outcomes. Semantic
+absent affected channel, bounded call counts and published outcomes. The donor can leave the previous
+target unchanged when stamp submission is disabled; the caller must account
+that as a failed probe without waiting on an old completed stamp. A changed
+target across 32-bit rollover remains eligible for the native wait. Semantic
 mutants exercise lost or duplicated work, erroneous gating and failure effects.
 This CPU check does not execute the donor's callback bodies, Lilu installation,
 IOAccel locking, GPU execution or stamp retirement. The exact donor guards and
