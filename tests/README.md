@@ -442,3 +442,15 @@ boundary. The existing Display13 PWM branch also makes no AUX calls and preserve
 the modeled sink. `profile_admission` and `framebuffer_common[_native]` separately
 protect Display12 backend selection and installation dispatch; their combination
 is not a full kernel startup replay.
+
+`tgl_hang_wake_fix` verifies the `TGLHangWakeFix` jump-table invariants and
+synthetic donor byte matching/rejection for `IntelAccelerator::gatherKeyRingData`
+(redirecting case 1 `CCS0` from the shared tail at `0x2E3D1` — which invokes
+`SafeForceWake(false, 4)` without a matching acquire and underflows the domain-4
+refcount — to the clean epilogue at `0x2E438`, matching case 4 `VCS2`). With
+`--accelerator`, `tgl_hang_wake_fix_native` verifies the exact pinned
+`AppleIntelTGLGraphics` bytes and executes the real donor `gatherKeyRingData(1)`
+in CPU RAM with a stubbed `SafeForceWake(bool, uint32_t)`, proving the unbalanced
+`SafeForceWake(false, 4)` call disappears after patching while `VCS2` remains
+unchanged. No GPU reset, kernel write protection or RC6 residency is measured in
+these CPU tests.
