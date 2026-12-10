@@ -170,7 +170,13 @@ requires the qualified accelerator and IOAccel images, exercises the
 production installer and tail through native update/rebind/wait/index-set
 and ring-free/unbind, and rejects changed donor bytes and failed routing.
 The original timeout counterexample and candidate use identical private
-RAM fixtures. Sleep, atomics, logging and base destruction are modeled;
+RAM fixtures. A second RCS context sharing the task's cached stamp index
+retains its native binding through timeout, successful migration and a later
+legitimate retry; both contexts subsequently unbind without a leaked count.
+The GuC control executes its native shared-data and index-based unbind
+path after timeout, preserving its original behavior rather than applying
+host priority accounting to it. Sleep, atomics, logging, locks, GuC TLB
+invalidation and base destruction are modeled;
 physical scheduling, kernel locks and loaded routing require live validation.
 
 `tgl_reset_poll_native` executes the production installer, naked bridge and

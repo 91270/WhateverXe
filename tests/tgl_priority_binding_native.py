@@ -51,7 +51,7 @@ extern "C" bool install(uintptr_t base,size_t size,int mode){
 '''
 P,U,Q=C.c_void_p,C.c_uint32,C.c_uint64
 im,io=Image(a.accelerator),Image(a.ioaccel)
-calls={'wait':0,'block':0,'free':0}
+calls={'wait':0,'block':0,'free':0,'guc_tlb':0,'lock':0,'unlock':0}
 def wait(*_):calls['wait']+=1;return 0
 def block(*_):calls['block']+=1;return 0
 def cas(old,new,ptr):
@@ -59,6 +59,9 @@ def cas(old,new,ptr):
     if v.value!=old:return False
     v.value=new;return True
 def free(*_):calls['free']+=1
+def lock(*_):calls['lock']+=1
+def unlock(*_):calls['unlock']+=1
+def invalidate(*_):calls['guc_tlb']+=1
 # Exact donor's native base channel setter, not a modeled field store.
 basevt=C.create_string_buffer(0x200);freevt=C.create_string_buffer(0x200)
 put(basevt,0x138,io.ptr('__ZN15IOAccelChannel213setStampIndexEi'))
@@ -67,6 +70,8 @@ im.link(bindings={
  '_OSCompareAndSwap64':im.callback(C.c_bool,(Q,Q,P),cas),
  '_assert_wait_timeout':im.callback(U,(P,U,U,U),wait),
  '_thread_block':im.callback(U,(P,),block),
+ '_IOLockLock':im.callback(None,(P,),lock),
+ '_IOLockUnlock':im.callback(None,(P,),unlock),
  '_snprintf':im.callback(C.c_int,(P,C.c_size_t,P),lambda *_:0),
  '__ZTV19IOAccelFIFOChannel2':address(basevt),
  '__ZTV8OSObject':address(freevt)})
@@ -74,13 +79,15 @@ im.link(bindings={
 # native methods index them from the start of the base-class vtable.
 assert get(im.mem,0xc8180,'Q')==address(basevt)
 assert get(im.mem,0xc81e0,'Q')==address(freevt)
+# GuC invalidation is an external hardware-facing leaf in this RAM replay.
+im.override('__ZNK5IGGuC13invalidateTLBEv',im.callback(None,(P,),invalidate))
 bind=im.function('__ZN12IGScheduler54bindE10IGHwCsTypeih',C.c_bool,P,U,U,C.c_uint8)
 update=im.function('__ZN17IGHardwareContext19updateSchedPriorityEh',None,P,C.c_uint8)
 getindex=im.function('__ZNK11IGAccelTask16getRCSStampIndexEh',U,P,C.c_uint8)
 ringfree=im.function('__ZN20IGHardwareRingBuffer4freeEv',None,P)
 first=(0,4,8,20);last=(3,7,19,23)
 def buf(n):return C.create_string_buffer(n)
-def case(old,request,idle,engine=0,mode=0,patched=False,retry=False):
+def case(old,request,idle,engine=0,mode=0,patched=False,retry=False,peer=False):
     o,sched,stream,ctx,task,ch,ring,ev,evtvt=[buf(n) for n in (0x2000,0x1000,0x1d00,0xd0,0x400,0x200,0x900,0x200,0x200)]
     put(o,0x1250,address(sched));put(o,0x380,address(ev))
     put(o,0x1190,mode|0x20000000,'I') # skip native telemetry in channel setter
@@ -103,6 +110,21 @@ def case(old,request,idle,engine=0,mode=0,patched=False,retry=False):
     put(o,0x1190,mode|0x20000000,'I')
     put(ch,0,im.ptr('__ZTV18IGAccelFIFOChannel')+16);put(ch,0x18,address(o));put(ch,0x20,idx,'I');put(ch,0x130,address(ring))
     put(ring,0x10,address(o));put(ring,0x20,address(ctx));put(ring,0x38,idx,'I');put(ring,0x40,engine,'B')
+    # A second live RCS context on the same task shares its cached native
+    # index. Its binding must survive the first context's timeout or migration.
+    if peer:
+        assert engine==0 and not mode
+        peerctx,peerch,peerring=[buf(n) for n in (0xd0,0x200,0x900)]
+        assert getindex(address(task),old)==idx
+        assert bind(address(sched),engine,idx,old)
+        put(peerctx,0x50,address(o));put(peerctx,0x58,address(task))
+        put(peerctx,0x6c,engine,'B');put(peerctx,0x78,old,'B')
+        put(peerctx,0xb8,address(peerch))
+        put(peerch,0x18,address(o));put(peerch,0x20,idx,'I')
+        put(peerch,0x130,address(peerring))
+        put(peerring,0x10,address(o));put(peerring,0x20,address(peerctx))
+        put(peerring,0x38,idx,'I');put(peerring,0x40,engine,'B')
+    extra=int(peer)
     def count(pr,i):return get(sched,0x4c0+384*pr+4*i,'I')
     def bits(pr):return get(sched,0x480+384*pr,'Q')
     def st(i):return get(stream,0x280+4*i,'I')
@@ -117,10 +139,10 @@ def case(old,request,idle,engine=0,mode=0,patched=False,retry=False):
     assert calls['wait']==calls['block']==(25000 if timeout else 0),calls
     assert new==(first[request]+1 if moved else idx)
     if engine==0:
-        assert count(old,idx)==(0 if moved else 1)
-        if moved:assert count(request,new)==1 and bits(old)==0 and bits(request)==1<<new
+        assert count(old,idx)==extra+(0 if moved else 1)
+        if moved:assert count(request,new)==1 and bits(old)==((1<<idx) if peer else 0) and bits(request)==1<<new
         else:assert bits(old)==1<<idx
-    assert st(new)==1
+    assert st(new)==1+(extra if new==idx else 0)
     if retry:
         assert timeout and engine==0 and not mode
         # The next legitimate request arrives after idle is reached. The
@@ -131,15 +153,26 @@ def case(old,request,idle,engine=0,mode=0,patched=False,retry=False):
         assert get(ring,0x38)==new and get(ctx,0x78,'B')==request
         assert calls['wait']==calls['block']==25000
         assert new==(first[request]+1 if patched else idx)
-        assert count(old,idx)==(0 if patched else 1)
+        assert count(old,idx)==extra+(0 if patched else 1)
         if patched:
-            assert count(request,new)==1 and bits(old)==0 and st(idx)==0 and st(new)==1
+            assert count(request,new)==1 and bits(old)==((1<<idx) if peer else 0) and st(idx)==extra and st(new)==1
         priority=get(ctx,0x78,'B')
     # Return to normal mode before teardown of the synthetic SCI control;
     # all other cases execute the real free -> virtual unbind path unchanged.
     put(o,0x1190,0x20000000,'I')
     ringfree(address(ring));assert get(ring,0x38)==0xffffffff and calls['free']==1
-    assert st(new)==0
+    assert st(new)==(extra if new==idx else 0)
+    if peer:
+        # Keep the second native owner alive through the first free. For an
+        # original timed-out migration the stale extra count is reproducible,
+        # not a reason to clear the legitimate peer's eligibility.
+        assert st(idx)==1 and bits(old)==1<<idx
+        assert count(old,idx)==(2 if timeout and not patched else 1)
+        if timeout and not patched:assert count(request,idx)==0xffffffff
+        assert get(peerch,0x20)==idx and get(peerctx,0x78,'B')==old
+        ringfree(address(peerring))
+        assert get(peerring,0x38)==0xffffffff and calls['free']==2
+        assert st(idx)==0
     if engine==0 and timeout and not patched:
         assert count(old,idx)==1 and count(request,idx)==0xffffffff
         assert bits(old)==1<<idx
@@ -147,6 +180,42 @@ def case(old,request,idle,engine=0,mode=0,patched=False,retry=False):
         assert all(count(pr,i)==0 for pr in range(4) for i in range(24))
         assert all(bits(pr)==0 for pr in range(4))
     return (old,request,idle,engine,mode,priority,new,calls['block'])
+
+def guc_timeout_control():
+    """Preserve the different GuC shared-data and index-only unbind contract."""
+    o,sched,ctx,task,ch,ring,ev,evtvt,ctxmap,ctxmem,qmap,qmem,qlock=[
+        buf(n) for n in (0x2000,0x1000,0xd0,0x400,0x200,0x900,0x200,0x200,0x100,0x100,0x100,0x1000,0x20)]
+    idx=1
+    put(o,0x1250,address(sched));put(o,0x380,address(ev))
+    put(o,0x1190,0x20000000,'I')
+    put(ev,0,address(evtvt));put(evtvt,0x190,im.callback(C.c_bool,(P,P),lambda *_:True))
+    put(sched,0,im.ptr('__ZTV5IGGuC')+16);put(sched,0x10,address(o))
+    put(sched,0x460,address(qlock));put(sched,0x5f0,address(qmap))
+    put(ctxmap,0x38,address(ctxmem));put(qmap,0x38,address(qmem))
+    put(ctx,0x50,address(o));put(ctx,0x58,address(task));put(ctx,0x60,1,'Q')
+    put(ctx,0x6c,0,'B');put(ctx,0x6e,1,'B');put(ctx,0x78,0,'B')
+    put(ctx,0xa8,address(ctxmap));put(ctx,0xb8,address(ch))
+    put(ch,0,im.ptr('__ZTV18IGAccelFIFOChannel')+16);put(ch,0x18,address(o))
+    put(ch,0x20,idx,'I');put(ch,0x130,address(ring))
+    put(ring,0x10,address(o));put(ring,0x20,address(ctx))
+    put(ring,0x38,idx,'I');put(ring,0x40,0,'B')
+    # Two synthetic owners in a GuC work-queue slot; first unbind is not a
+    # last-owner firmware notification, so this control needs no hardware.
+    put(qmem,128*idx+0x4c,2,'H')
+    put(ctxmem,0x18,0xffffffff,'I');put(ctxmem,0x2c,0xff,'B')
+    # GuC checks its shared context counters, not host context+0x60.
+    put(ctxmem,0x40,1,'I');put(ctxmem,0x20,0,'I')
+    for k in calls:calls[k]=0
+    update(address(ctx),1)
+    assert calls['wait']==calls['block']==25000
+    assert calls['guc_tlb']==1 and get(ctxmem,0x18)==idx
+    assert get(ctxmem,0x2c,'B')==0 and get(ctx,0x78,'B')==1
+    assert get(ch,0x20)==idx and get(ring,0x38)==idx
+    ringfree(address(ring))
+    assert get(qmem,128*idx+0x4c,'H')==1
+    assert calls['lock']==calls['unlock']==calls['free']==1
+    assert get(ring,0x38)==0xffffffff
+    return (get(ctxmem,0x18),get(ctxmem,0x2c,'B'),get(ctx,0x78,'B'),get(qmem,128*idx+0x4c,'H'))
 
 with tempfile.TemporaryDirectory(prefix='xe-priority-binding-') as d:
     d=Path(d);(d/'adapter.cpp').write_text(code)
@@ -179,4 +248,11 @@ with tempfile.TemporaryDirectory(prefix='xe-priority-binding-') as d:
             print('PASS',('candidate' if patched else 'original'),result,flush=True)
         result=case(0,1,False,patched=patched,retry=True)
         print('PASS',('candidate' if patched else 'original'),'retry-after-idle',result,flush=True)
-    print('PASS',(len(cases)+1)*2,'original/candidate lifecycle cases')
+        for idle,retry in ((False,False),(True,False),(False,True)):
+            result=case(0,1,idle,patched=patched,retry=retry,peer=True)
+            print('PASS',('candidate' if patched else 'original'),
+                  'shared-task peer', 'retry' if retry else 'single',result,flush=True)
+        result=guc_timeout_control()
+        print('PASS',('candidate' if patched else 'original'),
+              'GuC native delegation control',result,flush=True)
+    print('PASS',(len(cases)+5)*2,'original/candidate lifecycle cases')
