@@ -161,6 +161,18 @@ This CPU check does not execute the donor's callback bodies, Lilu installation,
 IOAccel locking, GPU execution or stamp retirement. The exact donor guards and
 an observed live recovery are required at those boundaries.
 
+`tgl_priority_binding` checks the effective RCS binding priority after a
+native rebind attempt. Exact normal host-scheduler-5 ranges are disjoint;
+timeout retains the old index and binding counts, so the final priority
+publication must retain its old value. Successful migrations and other
+engines/modes/identities retain native behavior. `tgl_priority_binding_native`
+requires the qualified accelerator and IOAccel images, exercises the
+production installer and tail through native update/rebind/wait/index-set
+and ring-free/unbind, and rejects changed donor bytes and failed routing.
+The original timeout counterexample and candidate use identical private
+RAM fixtures. Sleep, atomics, logging and base destruction are modeled;
+physical scheduling, kernel locks and loaded routing require live validation.
+
 `tgl_reset_poll_native` executes the production installer, naked bridge and
 bounded full-width GDRST helper inside the fixed TGL reset body. It preserves
 native scratch writes, forcewake release and context-replay/false exits, checks
