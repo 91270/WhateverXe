@@ -111,7 +111,10 @@ def make_jobs(args, root, output):
     jobs.append(Job('xelp_forcewake_irq_native','binary-check',[('script',command)],('accelerator',)))
     for name,requirements,values in [
         ('tgl_reset_poll_native',('accelerator',),[args.accelerator]),
-        ('tgl_recovery_native',('accelerator','ioaccel'),[args.accelerator,args.ioaccel])]:
+        ('tgl_reset_accounting_native',('accelerator',),[args.accelerator]),
+        ('tgl_reason4_native',('accelerator',),[args.accelerator]),
+        ('tgl_recovery_native',('accelerator','ioaccel'),[args.accelerator,args.ioaccel]),
+        ('tgl_recovery_handoff_native',('accelerator','ioaccel'),[args.accelerator,args.ioaccel])]:
         command=[sys.executable,str(root/'tests'/(name+'.py'))]+[str(v) for v in values if v is not None]
         jobs.append(Job(name,'binary-check',[('script',command)],requirements))
     for family, prefix in FAMILIES.items():

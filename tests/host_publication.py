@@ -126,6 +126,7 @@ struct XeHost {
  void setHostFramebufferEvent(uintptr_t){}
  void setHostSleepReady(bool){}
  void setHostWakeRecoveryReady(bool){}
+ void processIOAFRecoveryHandoff(KernelPatcher&,size_t,mach_vm_address_t,size_t){}
  std::vector<IOService*> owned;bool ownedDisplay13Framebuffer(IOService *f)const{return std::find(owned.begin(),owned.end(),f)!=owned.end();}
  IOFramebuffer *degraded=nullptr; bool failedDSIWakeFor(IOFramebuffer *f) const {return f && f==degraded;}
  void processKernel(KernelPatcher &,DeviceInfo *){events.push_back(8);}

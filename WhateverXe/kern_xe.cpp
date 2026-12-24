@@ -119,6 +119,10 @@ void endTGLBootMode(void *path) {
 #include "kern_tgl_hang_select.hpp"
 #include "kern_tgl_recovery.hpp"
 #include "kern_tgl_push_wait.hpp"
+#include "kern_tgl_reset_accounting.hpp"
+#include "kern_tgl_reason4.hpp"
+#include "kern_ioaf_recovery_contract.hpp"
+#include "kern_tgl_recovery_handoff.hpp"
 #include <kern/sched_prim.h>
 #include "kern_tgl_reset_poll.hpp"
 #include "kern_tgl_aux_call.hpp"
@@ -366,6 +370,25 @@ static bool tglBlitDeferredSerialize(void *,void *,OSSerialize *serializer) {
 }
 
 namespace {
+bool tglRecoveryHandoffReady {false};
+bool ioafRecoveryHandoffReady {false};
+bool tglRecoverySinglePassReady {false};
+TGLRecoveryHandoff::Targets tglRecoveryHandoffTargets {};
+uintptr_t ioafFailureSignal {};
+void *tglRecoveryOwner {};
+uint64_t tglRecoveryBARSize {};
+static TGLRecoveryHandoff::Targets recoveryTargets() {
+ auto targets=tglRecoveryHandoffTargets;
+ targets.liveOwner=&tglRecoveryOwner;
+ targets.owner=__atomic_load_n(&tglRecoveryOwner,__ATOMIC_ACQUIRE);
+ targets.barSize=__atomic_load_n(&tglRecoveryBARSize,__ATOMIC_RELAXED);
+ return targets;
+}
+TGLRecoveryHandoff::State tglRecoveryHandoffState {};
+TGLRecoveryHandoff::Stats tglRecoveryHandoffStats {};
+}
+
+namespace {
 uint32_t tglRecoveryCalls {}, tglRecoveryReturns {};
 uint64_t tglRecoveryRecords[16][16] {};
 TGLRecovery::StampOps tglRecoveryStamp {};
@@ -385,6 +408,8 @@ bool tglRecoverySerialize(void *,void *,OSSerialize *serializer) {
 void XE::wrapTGLRecovery(void *channel) {
 	const auto n=__atomic_fetch_add(&tglRecoveryCalls,1,__ATOMIC_RELAXED);
 	uint64_t before {};clock_get_uptime(&before);
+	if (tglRecoveryHandoffReady)
+		TGLRecoveryHandoff::noteResetEntered(tglRecoveryHandoffState,reinterpret_cast<uintptr_t>(current_thread()),channel);
 	const auto result=TGLRecovery::resetAndResume(channel,tglRecoveryStamp);
 	uint64_t after {};clock_get_uptime(&after);
 	if (n<arrsize(tglRecoveryRecords)) {
@@ -13634,8 +13659,9 @@ bool XE::finishTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_addr
 					IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoveryLive",live);live->release();
 				}
 			}
+			tglRecoverySinglePassReady=recoveryRequested && recoveryOK;
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassRequested",recoveryRequested);
-			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassReady",recoveryRequested && recoveryOK);
+			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassReady",tglRecoverySinglePassReady);
 			// These resource checks also precede probe/start. Include them in
 			// admission reporting so an installed patch set cannot hide an
 			// accelerator rejected before either native lifecycle callback.
@@ -16086,6 +16112,10 @@ bool XE::wrapTGLAcceleratorStart(IOService *that, IOService *provider) {
 	tglObserveAccelerator(that, 2, false, 0, reinterpret_cast<uintptr_t>(provider));
 	SYSLOG("igfx", "TGL accelerator start entered");
 	bool result = FunctionCast(wrapTGLAcceleratorStart, callbackXE->orgTGLAcceleratorStart)(that, provider);
+	if (result && tglRecoveryHandoffReady) {
+  __atomic_store_n(&tglRecoveryBARSize,callbackXE->tglAcceleratorBARSize,__ATOMIC_RELAXED);
+  __atomic_store_n(&tglRecoveryOwner,static_cast<void *>(that),__ATOMIC_RELEASE);
+ }
 	if (result) IORegistryEntry::getRegistryRoot()->setProperty("TGLIOSurfaceCCSAtStart",
 		*reinterpret_cast<uint8_t *>(reinterpret_cast<uint8_t *>(that)+0x1474),32);
 	if (tglHost.owner==that) {
@@ -16357,6 +16387,9 @@ bool XE::configureAlderLakeNWithGT(IOService *that, IOPCIDevice *provider, IOMem
 void XE::wrapTGLAcceleratorStop(IOService *that,IOService *provider) {
  // Stop collecting before native teardown; the serializer only copies storage.
  // Never clear/reuse records while a pending hook can still finish its pair.
+ void *expectedRecoveryOwner=that;
+ __atomic_compare_exchange_n(&tglRecoveryOwner,&expectedRecoveryOwner,static_cast<void *>(nullptr),
+                             false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
  if (tglHost.owner==that) tglHost.owner=nullptr;
  if (__atomic_load_n(&callbackXE->tglAcceleratorOwner,__ATOMIC_ACQUIRE)==that)
   __atomic_store_n(&callbackXE->tglAcceleratorOwner,static_cast<void *>(nullptr),__ATOMIC_RELEASE);
@@ -16732,6 +16765,69 @@ bool xelpForceWakeIRQSerialize(void *,void *,OSSerialize *serializer) {
  const bool ok=data->serialize(serializer);data->release();return ok;
 }
 bool tglCSB12Enabled {false};
+bool tglResetAccountingReady {false};
+TGLResetAccounting::Targets tglResetAccountingTargets {};
+TGLResetAccounting::Stats tglResetAccountingStats {};
+bool tglReason4Ready {false};
+TGLReason4::Targets tglReason4Targets {};
+TGLReason4::Stats tglReason4Stats {};
+// Version 1, little-endian u64 words. Copy fields individually: relaxed
+// counter observations, no kernel addresses or reads from the device.
+template <size_t N> static bool serializeRecoveryWords(const uint64_t (&words)[N],OSSerialize *s) {
+ auto data=OSData::withBytes(words,sizeof(words));
+ if (!data) return false;
+ bool ok=data->serialize(s);data->release();return ok;
+}
+static uint64_t recoveryCount(const uint64_t &counter) {
+ return __atomic_load_n(&counter,__ATOMIC_RELAXED);
+}
+static bool serializeResetAccounting(void *,void *,OSSerialize *s) {
+ const auto &v=tglResetAccountingStats;
+ const uint64_t q[] {1,recoveryCount(v.calls),recoveryCount(v.emptyW1),
+  recoveryCount(v.keptActiveRef),recoveryCount(v.addedActiveRef),recoveryCount(v.skippedUnevalDec),
+  recoveryCount(v.skippedEvalNoDec),recoveryCount(v.replayedStamps),recoveryCount(v.startAtW1Next),
+  recoveryCount(v.startFallbackRetired),recoveryCount(v.dualBankSameCtx),recoveryCount(v.dualBankDeferredOther),
+  recoveryCount(v.dualBankEmptyOtherFlip),recoveryCount(v.dualBankFallback),recoveryCount(v.companionQueued)};
+ return serializeRecoveryWords(q,s);
+}
+static bool serializeReason4(void *,void *,OSSerialize *s) {
+ const auto &v=tglReason4Stats;
+ uint64_t q[11] {1,recoveryCount(v.totalEmptyTimeouts),recoveryCount(v.kicksIssued),recoveryCount(v.kicksSkippedPaused)};
+ for (size_t i=0;i<arrsize(v.counts);++i) q[i+4]=recoveryCount(v.counts[i]);
+ return serializeRecoveryWords(q,s);
+}
+static bool serializeRecoveryHandoff(void *,void *,OSSerialize *s) {
+ const auto &v=tglRecoveryHandoffStats;
+ const uint64_t q[] {1,recoveryCount(v.restartChannelCalls),recoveryCount(v.staleSelectionSkipped),
+  recoveryCount(v.reason6Armed),recoveryCount(v.reason6SkippedPrePaused),recoveryCount(v.normalResetObserved),
+  recoveryCount(v.pruneSkipDetected),recoveryCount(v.pruneSkipResumed),recoveryCount(v.pruneSkipCancelFailed),
+  recoveryCount(v.pruneSkipStateChanged),__atomic_load_n(&v.lastFailedReadback,__ATOMIC_RELAXED),
+  recoveryCount(v.signalsIssued),recoveryCount(v.signalsDeclined)};
+ return serializeRecoveryWords(q,s);
+}
+static size_t xeInstructionSize(const uint8_t *bytes,size_t length) {
+ uint8_t code[32] {};memcpy(code,bytes,length<sizeof(code)?length:sizeof(code));
+ Disassembler::hde_t ins {};
+ const auto n=Disassembler::hdeDisasm(reinterpret_cast<uintptr_t>(code),&ins);
+ return !(ins.flags&F_ERROR) && n<=length ? n : 0;
+}
+__attribute__((noinline)) static bool installTGLRecoveryHandoff(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size,bool reason4OK) {
+ bool ok=false;
+ if (reason4OK && TGLRecoveryHandoff::known(reinterpret_cast<const uint8_t *>(address),size)) {
+  auto pResume=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN12IGScheduler56resumeEv",address,size);
+  auto pActive=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN12IGScheduler517getActiveContextsE10IGHwCsTypePP17IGHardwareContextPyS3_",address,size);
+  auto pNotify=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN12IGScheduler56notifyE10IGHwCsType",address,size);
+  auto pWake=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN16IntelAccelerator13SafeForceWakeEbj",address,size);
+  patcher.clearError();
+  if (pResume==address+0x3906C && pActive==address+0x380EC && pNotify==address+0x37EDC && pWake==address+0x28C2A) {
+   tglRecoveryHandoffTargets={pResume,pActive,pNotify,pWake};
+   ok=tglRecoveryHandoffTargets.valid();
+  }
+ }
+ tglRecoveryHandoffReady=ok;
+ IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoveryHandoffReady",ok);
+ return ok;
+}
 struct TGLCSBEngine {
  void *streamer {};
  TGLCSB::State state;
@@ -16896,7 +16992,60 @@ bool XE::installTGLCSB12(KernelPatcher &patcher,size_t index,mach_vm_address_t a
  }
  if (ok) ok=patcher.routeMultiple(index,routes,arrsize(routes),address,size);
  auto root=IORegistryEntry::getRegistryRoot();root->setProperty("TGLCSB12Routed",ok);
+ bool resetAccountingOK=false;
+ if (ok && TGLResetAccounting::known(reinterpret_cast<const uint8_t *>(address),size)) {
+  const char *syms[] {
+   "__ZN17IGHardwareContext10beginResetEv",
+   "__ZN20IGHardwareRingBuffer9resetRingEv",
+   "__ZN20IGHardwareRingBuffer19resubmitStampToRingEjPj",
+   "__ZN17IGHardwareContext14updateRingTailEj",
+   "__ZN17IGHardwareContext8endResetEv",
+   "__ZN26IGHardwareCommandStreamer520enableStampInterruptEi",
+   "__ZN26IGHardwareCommandStreamer514submitExecListEj",
+   "__ZN26IGHardwareCommandStreamer519moveItemToWaitQueueEP15IGHwCsWorkItem5ibb"
+  };
+  const uint32_t rvas[] {0x7C8EC,0x4322E,0x43280,0x7C5B6,0x7C99E,0x3A53A,0x3A65A,0x3C444};
+  uintptr_t resolved[8] {};
+  bool symsOK=true;
+  for (unsigned i=0;i<8;++i) {
+   auto p=patcher.solveSymbol<mach_vm_address_t>(index,syms[i],address,size);
+   symsOK=symsOK && p==address+rvas[i];
+   resolved[i]=p;
+  }
+  patcher.clearError();
+  if (symsOK) {
+   tglResetAccountingTargets={
+    resolved[0],resolved[1],resolved[2],resolved[3],resolved[4],resolved[5],resolved[6],resolved[7]
+   };
+   resetAccountingOK=tglResetAccountingTargets.valid();
+  }
+ }
+ tglResetAccountingReady=resetAccountingOK;
+ root->setProperty("TGLResetAccountingReady",resetAccountingOK);
+ bool reason4OK=false;
+ if (ok && TGLReason4::known(reinterpret_cast<const uint8_t *>(address),size)) {
+  auto pTimeout=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN19IGAccelEventMachine12eventTimeoutEi",address,size);
+  auto pNotify=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN12IGScheduler56notifyE10IGHwCsType",address,size);
+  auto pActive=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN12IGScheduler517getActiveContextsE10IGHwCsTypePP17IGHardwareContextPyS3_",address,size);
+  patcher.clearError();
+  if (pTimeout==address+0x15F22 && pNotify==address+0x37EDC && pActive==address+0x380EC) {
+   tglReason4Targets={pNotify,pActive};
+   KernelPatcher::RouteRequest r4Route {"__ZN19IGAccelEventMachine12eventTimeoutEi",wrapTGLEventTimeout,orgTGLEventTimeout};
+   reason4OK=tglReason4Targets.valid() && patcher.routeMultiple(index,&r4Route,1,address,size);
+   patcher.clearError();
+  }
+ }
+ tglReason4Ready=reason4OK;
+ root->setProperty("TGLReason4Ready",reason4OK);
+ installTGLRecoveryHandoff(patcher,index,address,size,reason4OK);
  if (ok) {
+  auto publishStats=[&](const char *key,decltype(&serializeReason4) fn) {
+   auto data=OSSerializer::forTarget(nullptr,fn);
+   if (data) {root->setProperty(key,data);data->release();}
+  };
+  publishStats("TGLResetAccountingStats",serializeResetAccounting);
+  publishStats("TGLReason4Stats",serializeReason4);
+  publishStats("TGLRecoveryHandoffStats",serializeRecoveryHandoff);
   auto data=OSSerializer::forTarget(nullptr,tglCSBSerialize);
   if (data) {root->setProperty("TGLCSB12Live",data);data->release();}
   auto modes=OSSerializer::forTarget(nullptr,tglCSBModeSerialize);
@@ -16923,7 +17072,74 @@ bool XE::wrapTGLCSBInit(void *streamer,void *owner,void *loop,void *scheduler,un
 void XE::wrapTGLCSBWake(void *streamer) { tglCSBInitialize(streamer); }
 void XE::wrapTGLCSBReset(void *streamer) {
  tglCSBInitialize(streamer);
+ if (tglResetAccountingReady &&
+     TGLResetAccounting::processGPUReset(streamer,tglResetAccountingTargets,TGLCSB::ResetIndex,&tglResetAccountingStats))
+  return;
  FunctionCast(wrapTGLCSBReset,callbackXE->orgTGLCSBReset)(streamer);
+}
+void *XE::wrapTGLEventTimeout(void *em,int stampIndex) {
+ void *fifo=FunctionCast(wrapTGLEventTimeout,callbackXE->orgTGLEventTimeout)(em,stampIndex);
+ if (!fifo && tglReason4Ready)
+  TGLReason4::onEmptyTimeout(em,stampIndex,tglReason4Targets,&tglReason4Stats);
+ else if (fifo && tglRecoveryHandoffReady)
+  TGLRecoveryHandoff::noteEventTimeoutResult(tglRecoveryHandoffState,reinterpret_cast<uintptr_t>(current_thread()),em,stampIndex,fifo,&tglRecoveryHandoffStats);
+ return fifo;
+}
+void XE::processIOAFRecoveryHandoff(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
+ auto sym=[&](const char *name) {
+  auto v=patcher.solveSymbol<mach_vm_address_t>(index,name,address,size);patcher.clearError();return v;
+ };
+ const auto hfc=sym("__ZN20IOAccelEventMachine226handleFinishChannelRestartEiij");
+ const auto rc=sym("__ZN20IOAccelEventMachine215restart_channelEv");
+ const auto fr=sym("__ZN19IOAccelFIFOChannel27restartEv");
+ const auto finish=sym("__ZN24IOAccelEventMachineFast219finishEventUnlockedEP12IOAccelEvent");
+ const auto signal=sym("__ZN20IOAccelEventMachine219signalHardwareErrorE15eRestartRequesti");
+ if (finish>=address && finish-address<size && signal>=address && signal-address<size &&
+     rc>=address && rc-address<size && IOAFRecoveryContract::verifyFailureSignal(
+      reinterpret_cast<const uint8_t *>(finish),size-(finish-address),
+      reinterpret_cast<const uint8_t *>(signal),size-(signal-address),
+      reinterpret_cast<const uint8_t *>(rc),size-(rc-address)))
+  ioafFailureSignal=signal;
+ bool ok=false;
+ if (hfc>=address && hfc-address<size && rc>=address && rc-address<size && fr>=address && fr-address<size) {
+  ok=IOAFRecoveryContract::verifyAll(
+   reinterpret_cast<const uint8_t *>(hfc),size-(hfc-address),hfc,
+   reinterpret_cast<const uint8_t *>(rc),size-(rc-address),rc,
+   reinterpret_cast<const uint8_t *>(fr),size-(fr-address),
+   xeInstructionSize);
+ }
+ if (ok) {
+  KernelPatcher::RouteRequest routes[] {
+   {"__ZN20IOAccelEventMachine215restart_channelEv",wrapIOAFRestartChannel,orgIOAFRestartChannel},
+   {"__ZN19IOAccelFIFOChannel27restartEv",wrapIOAFFIFORestart,orgIOAFFIFORestart}
+  };
+  ok=patcher.routeMultiple(index,routes,arrsize(routes),address,size);
+  patcher.clearError();
+ }
+ ioafRecoveryHandoffReady=ok;
+ IORegistryEntry::getRegistryRoot()->setProperty("WEXIOAFFailureSignalReady",ok && ioafFailureSignal!=0);
+ IORegistryEntry::getRegistryRoot()->setProperty("WEXIOAFRecoveryHandoffReady",ok);
+}
+void XE::wrapIOAFRestartChannel(void *em) {
+ if (!tglRecoveryHandoffReady || !ioafRecoveryHandoffReady) {
+  FunctionCast(wrapIOAFRestartChannel,callbackXE->orgIOAFRestartChannel)(em);
+  return;
+ }
+ TGLRecoveryHandoff::Transaction txn {};
+ if (!TGLRecoveryHandoff::beginRestartChannel(
+      tglRecoveryHandoffState,txn,reinterpret_cast<uintptr_t>(current_thread()),
+      em,recoveryTargets(),tglRecoverySinglePassReady && ioafFailureSignal,&tglRecoveryHandoffStats))
+  return;
+ FunctionCast(wrapIOAFRestartChannel,callbackXE->orgIOAFRestartChannel)(em);
+ TGLRecoveryHandoff::endRestartChannel(tglRecoveryHandoffState,txn);
+ TGLRecoveryHandoff::reportFailure(txn,recoveryTargets(),ioafFailureSignal,tglRecoveryHandoffStats);
+}
+void XE::wrapIOAFFIFORestart(void *fifo) {
+ FunctionCast(wrapIOAFFIFORestart,callbackXE->orgIOAFFIFORestart)(fifo);
+ if (tglRecoveryHandoffReady && ioafRecoveryHandoffReady)
+  TGLRecoveryHandoff::onFIFORestartReturned(
+   tglRecoveryHandoffState,reinterpret_cast<uintptr_t>(current_thread()),
+   fifo,recoveryTargets(),&tglRecoveryHandoffStats);
 }
 void XE::wrapTGLCSBProcess(void *streamer,uint32_t flags) {
  TGLCSBIO io(streamer,flags);auto &engine=tglCSBEngines[io.engine];

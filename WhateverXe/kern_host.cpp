@@ -68,6 +68,7 @@ void XeHost::processKernel(KernelPatcher &patcher) {
 
  const auto display=XELP::displayAdapter(profile.family);
  systemWakeRecovery=active && (display==XELP::DisplayAdapter::ADLP || display==XELP::DisplayAdapter::ADLN);
+ tglRecoveryHandoffHost=active && display==XELP::DisplayAdapter::TGL;
  backlightEnabled=active && (display==XELP::DisplayAdapter::TGL || display==XELP::DisplayAdapter::ADLS ||
   display==XELP::DisplayAdapter::ADLP || display==XELP::DisplayAdapter::ADLN) &&
   info->firmwareVendor!=DeviceInfo::FirmwareVendor::Apple;
@@ -162,7 +163,8 @@ void XeHost::processKext(KernelPatcher &patcher,size_t index,mach_vm_address_t a
   return;
  }
  if(accelFamily.loadIndex==index) {
-  if(!systemWakeRecovery || accelSeen)return;
+  if((!systemWakeRecovery && !tglRecoveryHandoffHost) || accelSeen)return;
+  if(systemWakeRecovery) {
   // Only the first loop of system_will_sleep(false) opens mode changes.
   // Leave its subsequent orphan cleanup and the hardware sleep phase native.
   const auto sym=[&](const char *name) {
@@ -195,7 +197,11 @@ void XeHost::processKext(KernelPatcher &patcher,size_t index,mach_vm_address_t a
    }
   }
   IORegistryEntry::getRegistryRoot()->setProperty("WEXDSIDarkWakeReady",ready);
-  xe.setHostSleepReady(ready);accelSeen=true;
+  xe.setHostSleepReady(ready);
+  }
+  if(tglRecoveryHandoffHost)
+   xe.processIOAFRecoveryHandoff(patcher,index,address,size);
+  accelSeen=true;
   return;
  }
  if(backlight.loadIndex==index) {
@@ -243,7 +249,7 @@ void XeHost::processKext(KernelPatcher &patcher,size_t index,mach_vm_address_t a
   if(xe.isIntelFramebuffer(index) && xe.requiresIntelProvider() && !providerSeen)
    processLoadedDependency(patcher,kextAppleIntelTGLCompat);
   if(!graphicsSeen && (systemWakeRecovery || resetFramebuffer!=FB_NONE))processLoadedDependency(patcher,graphics);
-  if(systemWakeRecovery && !accelSeen)processLoadedDependency(patcher,accelFamily);
+  if((systemWakeRecovery || tglRecoveryHandoffHost) && !accelSeen)processLoadedDependency(patcher,accelFamily);
   if(backlightEnabled && !backlightSeen)processLoadedDependency(patcher,backlight);
   IORegistryEntry::getRegistryRoot()->setProperty("WEXHostDependenciesSeen",dependenciesSeen(index));
   // Always install the donor's probe/start guards in this callback. Returning

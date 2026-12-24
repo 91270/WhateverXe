@@ -436,6 +436,21 @@ This CPU check does not execute the donor's callback bodies, Lilu installation,
 IOAccel locking, GPU execution or stamp retirement. The exact donor guards and
 an observed live recovery are required at those boundaries.
 
+The Scheduler 5 reset and timeout checks apply to the pinned TGL accelerator.
+`tgl_reset_accounting` checks ring cursor wrap, active and queued references,
+two-bank handoff and wait-slot admission before reset. `tgl_reason4` covers
+empty timeouts, ready waits, stalled or cyclic dependencies and paused engines.
+`tgl_recovery_handoff` covers owner selection, restart retirement, paired
+ForceWake, register access guards and cancellation failure reporting.
+
+`tgl_reset_accounting_native` and `tgl_reason4_native` require `--accelerator`.
+They compare native queue and timeout behavior with the respective helpers.
+`tgl_recovery_handoff_native` additionally requires `--ioaccel` from Tahoe
+25G342. It checks the stale selection and skipped reset paths with native
+restart and FIFO pruning code. Each script verifies its input hashes. Locks,
+hardware and register reads in these fixtures are modeled. They cannot verify
+installation, handle a real GPU fault or prove recovery on hardware.
+
 `tgl_reset_poll_native` executes the production installer, naked bridge and
 bounded full-width GDRST helper inside the fixed TGL reset body. It preserves
 native scratch writes, forcewake release and context-replay/false exits, checks

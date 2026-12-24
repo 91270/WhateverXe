@@ -86,6 +86,7 @@ public:
     void setHostSleepReady(bool ready) { hostSleepReady=ready; }
     void setHostWakeRecoveryReady(bool ready) { hostWakeRecoveryReady=ready; }
     void setHostFramebufferEvent(mach_vm_address_t event) { hostFramebufferEvent=event; }
+    void processIOAFRecoveryHandoff(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size);
 
 private:
     bool adlpLoadOnly {};
@@ -974,11 +975,15 @@ private:
 	static void wrapTGLHostCSBIDPanic(const uint32_t *entry);
 	static void wrapTGLHostCSB(void *streamer, uint32_t *entry, uint32_t *index);
 	bool installTGLCSB12(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size);
-	mach_vm_address_t orgTGLCSBInit {}, orgTGLCSBReset {}, orgTGLCSBWake {}, orgTGLCSBProcess {};
+	mach_vm_address_t orgTGLCSBInit {}, orgTGLCSBReset {}, orgTGLCSBWake {}, orgTGLCSBProcess {}, orgTGLEventTimeout {};
+	mach_vm_address_t orgIOAFRestartChannel {}, orgIOAFFIFORestart {};
 	static bool wrapTGLCSBInit(void *streamer, void *owner, void *loop, void *scheduler, unsigned engine);
 	static void wrapTGLCSBReset(void *streamer);
 	static void wrapTGLCSBWake(void *streamer);
 	static void wrapTGLCSBProcess(void *streamer, uint32_t flags);
+	static void *wrapTGLEventTimeout(void *em, int stampIndex);
+	static void wrapIOAFRestartChannel(void *em);
+	static void wrapIOAFFIFORestart(void *fifo);
 	static void wrapTGLHostCSBPanic(const uint32_t *entry);
 	mach_vm_address_t orgAlderLakeNExecutionWake {};
 	static void wrapAlderLakeNExecutionWake(void *owner, bool enable, unsigned domains, unsigned client);

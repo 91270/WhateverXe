@@ -41,6 +41,13 @@ bool wait(void *r,uint32_t *value,uint32_t target,uint32_t us) {
     *value=timeout ? target-1 : target;return timeout;
 }
 const TGLRecovery::StampOps tglRecoveryStamp {submit,wait};
+bool tglRecoveryHandoffReady {};
+namespace TGLRecoveryHandoff {
+    struct State {};
+    inline void noteResetEntered(State &, uintptr_t, void *) {}
+}
+TGLRecoveryHandoff::State tglRecoveryHandoffState {};
+void *current_thread() { return nullptr; }
 void clock_get_uptime(uint64_t *value) {*value=++ticks;}
 }
 #define arrsize(a) (sizeof(a)/sizeof((a)[0]))

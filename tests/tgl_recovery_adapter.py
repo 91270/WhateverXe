@@ -33,6 +33,10 @@ struct XE{
 static uint32_t tglRecoveryCalls{},tglRecoveryReturns{};
 static uint64_t tglRecoveryRecords[16][16]{};
 static TGLRecovery::StampOps tglRecoveryStamp{};
+static bool tglRecoveryHandoffReady{};
+namespace TGLRecoveryHandoff { struct State{}; inline void noteResetEntered(State&,uintptr_t,void*){} }
+static TGLRecoveryHandoff::State tglRecoveryHandoffState{};
+static void *current_thread(){return nullptr;}
 BODIES
 struct KernelPatcher {
  enum class Error{NoError};
