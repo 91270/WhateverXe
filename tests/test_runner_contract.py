@@ -34,6 +34,10 @@ class RunnerContract(unittest.TestCase):
         self.assertEqual({p.name for p in (ROOT/'tests').glob('*.py')},scripts|helpers)
         native = next(j for j in jobs if j.name == 'tgl_gt2_urb_native')
         self.assertEqual(runner.missing_inputs(native,self.args()),['accelerator'])
+        wake = next(j for j in jobs if j.name == 'tgl_csb_wake_native')
+        self.assertEqual(wake.kind, 'binary-check')
+        self.assertEqual(wake.requires, ('accelerator',))
+        self.assertEqual(runner.missing_inputs(wake, self.args()), ['accelerator'])
         self.assertEqual(next(j for j in jobs if j.name == 'xelp_forcewake_irq').kind,'source-lint')
         self.assertEqual(next(j for j in jobs if j.name == 'host_power_native').requires,('host','hde_source'))
         # These used to overwrite each other's log and dict entry. Inventory

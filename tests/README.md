@@ -295,6 +295,14 @@ progress or recovery from a hang.
 
 ## Maintaining test contracts
 
+The `tgl_csb_wake_native` binary check requires the pinned original TGL
+`--accelerator`. It checks the production wake instruction guard, direct call
+targets, native symbols and six engine descriptor tuples against the expected
+EXECLIST_STATUS registers. It does not execute a wake or establish DMA visibility.
+For a retained queue, verify on hardware that the native and software heads
+remain aligned, the next submission retires, and the CSB initialization count
+does not change at that wake. Cold setup and actual GPU resets still initialize.
+
 `tgl_vdenc_cpp` checks legacy AVC VDEnc conversion within a padded native-owned
 segment against Intel media-driver 20.1.1 Gen9 KBL/Gen12 packet definitions and
 the Gen12 AVC writer. Preserve bound resource addresses, preceding/following
