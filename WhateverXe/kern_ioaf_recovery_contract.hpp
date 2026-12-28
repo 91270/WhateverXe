@@ -2,7 +2,7 @@
 // recovery entry points (handleFinishChannelRestart, restart_channel, FIFO::restart).
 //
 // Decode the common routes. Failure escalation additionally requires the
-// verified method-relative ABI of IOAF 487.4.4.
+// timeout caller, event-lock and request retirement ABI.
 #ifndef kern_ioaf_recovery_contract_hpp
 #define kern_ioaf_recovery_contract_hpp
 #include <stdint.h>
@@ -187,13 +187,37 @@ inline bool verifyFIFORestart(const uint8_t *p, size_t maxLen, Decode decode) {
            hasZeroQwordDisp8(p, len, 0x70, decode);
 }
 
-// Pin the handoff ABI to instruction sequences, not image addresses.
-// The timeout request must call the resolved signal function, which must
-// coalesce under the event lock and dispatch through the native event source.
+// The compiler moves the timeout and retirement blocks independently.
+// Search only at decoded boundaries inside each resolved method.
+template<size_t N>
+inline const uint8_t *uniqueBlock(const uint8_t *p, size_t length, const uint8_t (&bytes)[N],
+                                  size_t trailing, Decode decode) {
+    if (!p || !decode || !isPrologue(p,length)) return nullptr;
+    const size_t extent = functionScanExtent(p,length < 768 ? length : 768,decode);
+    const uint8_t *found = nullptr;
+    for (size_t i=0; i<extent;) {
+        if (extent-i >= N && extent-i-N >= trailing && !memcmp(p+i,bytes,N)) {
+            if (found) return nullptr;
+            found = p+i;
+        }
+        const size_t n = decode(p+i,extent-i);
+        if (!n || n>extent-i) return nullptr;
+        i += n;
+    }
+    return found;
+}
+
+inline uintptr_t relativeTarget(const uint8_t *operand) {
+    const auto displacement = static_cast<int32_t>(readU32(operand));
+    return reinterpret_cast<uintptr_t>(operand+4) + static_cast<uintptr_t>(static_cast<intptr_t>(displacement));
+}
+
 inline bool verifyFailureSignal(const uint8_t *finish, size_t finishLen,
                                 const uint8_t *signal, size_t signalLen,
-                                const uint8_t *restart, size_t restartLen) {
-    static const uint8_t timeout[] {0x4c,0x89,0xf7,0xbe,3,0,0,0,0x44,0x89,0xe2,0xe8};
+                                const uint8_t *restart, size_t restartLen, Decode decode) {
+    // Native timeout branch, request type 3, event machine and stamp arguments.
+    static const uint8_t timeout[] {0x3d,0xd6,2,0,0xe0,0x74,6,0x85,0xc0,0x75,0xe0,0xeb,0x12,
+        0x4c,0x89,0xf7,0xbe,3,0,0,0,0x44,0x89,0xe2,0xe8};
     static const uint8_t entry[] {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x41,
         0x89,0xd7,0x41,0x89,0xf6,0x48,0x89,0xfb,0x48,0x8b,0x7f,0x50,0xe8};
     static const uint8_t dispatch[] {0x48,0x8b,0x83,0x98,0,0,0,0x46,0x39,0x34,0xb8,0x7d,0x67,
@@ -201,14 +225,23 @@ inline bool verifyFailureSignal(const uint8_t *finish, size_t finishLen,
         0xc9,0xff,0x90,0xd8,1,0,0};
     static const uint8_t retire[] {0x48,0x8b,0x83,0x98,0,0,0,0x48,0x63,0x8b,0x90,0,0,0,0x31,0xd2,
         0x89,0x14,0x88,0x89,0x93,0x94,0,0,0,0x8b,0x43,0x30,0x89,0x83,0x90,0,0,0};
-    // Offsets within the three resolved 487.4.4 methods only.
-    if (!finish || !signal || !restart || finishLen < 0xef + sizeof(timeout) + 4 ||
-        signalLen < 0x8d + sizeof(dispatch) || restartLen < 0x1ec + sizeof(retire)) return false;
-    auto callEnd = reinterpret_cast<uintptr_t>(finish + 0xef + sizeof(timeout) + 4);
-    auto rel = static_cast<int32_t>(readU32(finish + 0xef + sizeof(timeout)));
-    return callEnd + static_cast<uintptr_t>(static_cast<intptr_t>(rel)) == reinterpret_cast<uintptr_t>(signal) &&
-        !memcmp(finish + 0xef,timeout,sizeof(timeout)) && !memcmp(signal,entry,sizeof(entry)) &&
-        !memcmp(signal + 0x8d,dispatch,sizeof(dispatch)) && !memcmp(restart + 0x1ec,retire,sizeof(retire));
+    static const uint8_t lockCall[] {0x48,0x8b,0x7b,0x50,0xe8};
+    static const uint8_t unlock[] {0x48,0x8b,0x7b,0x50,0x5b,0x41,0x5c,0x41,0x5e,0x41,0x5f,0x5d,0xe9};
+    // The signal method is identical in both donors, including the branch
+    // from the priority comparison to the common unlock tail.
+    if (!signal || signalLen < 0x101 + sizeof(unlock) + 4 ||
+        memcmp(signal,entry,sizeof(entry)) || memcmp(signal+0x8d,dispatch,sizeof(dispatch)) ||
+        memcmp(signal+0x101,unlock,sizeof(unlock))) return false;
+    const auto *call = uniqueBlock(finish,finishLen,timeout,4,decode);
+    if (!call || relativeTarget(call+sizeof(timeout)) != reinterpret_cast<uintptr_t>(signal)) return false;
+    constexpr size_t lockSize = sizeof(lockCall)+4;
+    const auto *clear = uniqueBlock(restart,restartLen,retire,lockSize,decode);
+    if (!clear || size_t(clear-restart) < lockSize) return false;
+    const auto *release = clear+sizeof(retire);
+    return !memcmp(clear-lockSize,lockCall,sizeof(lockCall)) &&
+           !memcmp(release,lockCall,sizeof(lockCall)) &&
+           relativeTarget(clear-4) == relativeTarget(signal+sizeof(entry)) &&
+           relativeTarget(release+sizeof(lockCall)) == relativeTarget(signal+0x101+sizeof(unlock));
 }
 
 inline bool verifyAll(const uint8_t *hfc, size_t hfcAvail, uintptr_t hfcAddr,

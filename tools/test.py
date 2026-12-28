@@ -110,6 +110,7 @@ def make_jobs(args, root, output):
         command += ['--donor',str(args.accelerator)]
     jobs.append(Job('xelp_forcewake_irq_native','binary-check',[('script',command)],('accelerator',)))
     for name,requirements,values in [
+        ('ioaf_signal_native',('ioaccel','hde_source'),[args.ioaccel,args.hde_source]),
         ('tgl_reset_poll_native',('accelerator',),[args.accelerator]),
         ('tgl_reset_accounting_native',('accelerator',),[args.accelerator]),
         ('tgl_reason4_native',('accelerator',),[args.accelerator]),

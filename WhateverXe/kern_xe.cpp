@@ -386,6 +386,14 @@ static TGLRecoveryHandoff::Targets recoveryTargets() {
 }
 TGLRecoveryHandoff::State tglRecoveryHandoffState {};
 TGLRecoveryHandoff::Stats tglRecoveryHandoffStats {};
+static bool tglPruneCancelReady() {
+    return tglRecoveryHandoffReady && ioafRecoveryHandoffReady &&
+           tglRecoverySinglePassReady && ioafFailureSignal != 0;
+}
+static void publishTGLPruneCancelReady() {
+    // Either image may arrive first. Publish the same gate used by restart_channel.
+    IORegistryEntry::getRegistryRoot()->setProperty("TGLPruneCancelReady",tglPruneCancelReady());
+}
 }
 
 namespace {
@@ -13660,6 +13668,7 @@ bool XE::finishTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_addr
 				}
 			}
 			tglRecoverySinglePassReady=recoveryRequested && recoveryOK;
+			publishTGLPruneCancelReady();
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassRequested",recoveryRequested);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassReady",tglRecoverySinglePassReady);
 			// These resource checks also precede probe/start. Include them in
@@ -17098,7 +17107,7 @@ void XE::processIOAFRecoveryHandoff(KernelPatcher &patcher,size_t index,mach_vm_
      rc>=address && rc-address<size && IOAFRecoveryContract::verifyFailureSignal(
       reinterpret_cast<const uint8_t *>(finish),size-(finish-address),
       reinterpret_cast<const uint8_t *>(signal),size-(signal-address),
-      reinterpret_cast<const uint8_t *>(rc),size-(rc-address)))
+      reinterpret_cast<const uint8_t *>(rc),size-(rc-address),xeInstructionSize))
   ioafFailureSignal=signal;
  bool ok=false;
  if (hfc>=address && hfc-address<size && rc>=address && rc-address<size && fr>=address && fr-address<size) {
@@ -17117,6 +17126,7 @@ void XE::processIOAFRecoveryHandoff(KernelPatcher &patcher,size_t index,mach_vm_
   patcher.clearError();
  }
  ioafRecoveryHandoffReady=ok;
+ publishTGLPruneCancelReady();
  IORegistryEntry::getRegistryRoot()->setProperty("WEXIOAFFailureSignalReady",ok && ioafFailureSignal!=0);
  IORegistryEntry::getRegistryRoot()->setProperty("WEXIOAFRecoveryHandoffReady",ok);
 }
@@ -17128,7 +17138,7 @@ void XE::wrapIOAFRestartChannel(void *em) {
  TGLRecoveryHandoff::Transaction txn {};
  if (!TGLRecoveryHandoff::beginRestartChannel(
       tglRecoveryHandoffState,txn,reinterpret_cast<uintptr_t>(current_thread()),
-      em,recoveryTargets(),tglRecoverySinglePassReady && ioafFailureSignal,&tglRecoveryHandoffStats))
+      em,recoveryTargets(),tglPruneCancelReady(),&tglRecoveryHandoffStats))
   return;
  FunctionCast(wrapIOAFRestartChannel,callbackXE->orgIOAFRestartChannel)(em);
  TGLRecoveryHandoff::endRestartChannel(tglRecoveryHandoffState,txn);

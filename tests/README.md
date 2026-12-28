@@ -443,6 +443,14 @@ empty timeouts, ready waits, stalled or cyclic dependencies and paused engines.
 `tgl_recovery_handoff` covers owner selection, restart retirement, paired
 ForceWake, register access guards and cancellation failure reporting.
 
+`ioaf_signal_native` checks the IOAF recovery routes and the failure signal
+contract against an extracted `--ioaccel` image and Lilu's `--hde-source`
+(`hde64.c`). Run separately on 24H232 and 25G342. The timeout call must target
+the resolved signal method. The lock pair, priority dispatch and retirement
+sequence must agree. This check does not execute Apple code. On hardware,
+`TGLPruneCancelReady` indicates that all installation prerequisites passed.
+Use `TGLRecoveryHandoffStats` to distinguish readiness from an actual recovery.
+
 `tgl_reset_accounting_native` and `tgl_reason4_native` require `--accelerator`.
 They compare native queue and timeout behavior with the respective helpers.
 `tgl_recovery_handoff_native` additionally requires `--ioaccel` from Tahoe
